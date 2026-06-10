@@ -27,6 +27,7 @@ Name: "installai"; Description: "Install AI features (downloads local model afte
 
 [Files]
 Source: "..\dist\SmartSpaceAI\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
 Source: "..\dist\download_model.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
