@@ -4,12 +4,7 @@ import string
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtWidgets import (
-    QApplication, QMainWindow, QWidget, QFileDialog, QMessageBox,
-    QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QTabWidget,
-    QTableWidget, QTableWidgetItem, QTextEdit, QLineEdit, QComboBox,
-    QProgressBar
-)
+from PySide6.QtWidgets import *
 
 try:
     from send2trash import send2trash
