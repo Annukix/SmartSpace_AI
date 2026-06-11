@@ -17,6 +17,9 @@
 
 ---
 
+> [!WARNING] 
+> SmartSpace AI and its optional AI features may make mistakes. Always review recommendations before taking action. By using this software, you accept full responsibility for any changes made to your files. The developers are not liable for data loss, file corruption, or any damages resulting from the use of this application.
+
 ## Overview
 
 **SmartSpace AI** is a Windows desktop application designed to help you analyze, organize, and clean up disk space safely.
@@ -94,7 +97,7 @@ The application works normally even if no AI model is installed.
 ## Running From Source
 
 ```powershell
-git clone <repository-url>
+git clone https://github.com/Annukix/SmartSpace_AI
 cd smartspace_ai
 
 python -m venv .venv
@@ -175,4 +178,4 @@ This allows files to be restored if needed.
 
 This project is licensed under the GNU General Public License v3.0 (GPLv3).
 
-See the LICENSE file for details.
+See the [LICENSE](LICENSE) file for details.
