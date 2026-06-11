@@ -121,8 +121,8 @@ Generated files:
 ```text
 dist\
 ├── SmartSpaceAI\
-│   └── SmartSpaceAI.exe
-└── download_model.exe
+  └── SmartSpaceAI.exe
+
 ```
 
 ---
