@@ -94,7 +94,7 @@ The application works normally even if no AI model is installed.
 ## Running From Source
 
 ```powershell
-git clone <repository-url>
+git clone https://github.com/Annukix/SmartSpace_AI
 cd smartspace_ai
 
 python -m venv .venv
