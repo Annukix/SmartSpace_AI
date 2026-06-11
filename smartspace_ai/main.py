@@ -3,8 +3,10 @@ import os
 import string
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import *
+
+import download_model
 
 try:
     from send2trash import send2trash
@@ -15,6 +17,7 @@ from .scanner import scan_path, ScanResult
 from .organizer import organize_folder
 from .utils import human_size, is_protected_path
 from .ai_engine import ai_available, summarize_scan, get_ai_response
+
 
 class ScanWorker(QThread):
     finished_scan = Signal(object)
@@ -30,6 +33,32 @@ class ScanWorker(QThread):
         except Exception as exc:
             self.failed.emit(str(exc))
 
+
+class DownloadAIWorker(QThread):
+    progress = Signal(int, str)
+    finished = Signal(bool, str)
+
+    def run(self):
+        try:
+            self.progress.emit(0, "Starting download...")
+
+            try:
+                def callback(p, s):
+                    self.progress.emit(p, s)
+
+                success = download_model.main(progress_callback=callback)
+            except TypeError:
+                self.progress.emit(10, "Downloading (no progress bar available)...")
+                success = download_model.main()
+
+            if success or ai_available():
+                self.finished.emit(True, "AI model installed successfully!")
+            else:
+                self.finished.emit(False, "Download completed but AI model was not found.")
+        except Exception as e:
+            self.finished.emit(False, f"Installation error: {str(e)}")
+
+
 class SmartSpaceWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -37,6 +66,7 @@ class SmartSpaceWindow(QMainWindow):
         self.resize(1100, 720)
         self.result = None
         self.worker = None
+        self.download_worker = None
 
         root = QWidget()
         self.setCentralWidget(root)
@@ -122,15 +152,68 @@ class SmartSpaceWindow(QMainWindow):
         self.ai_input.setPlaceholderText("Ask: How can I free up space safely?")
         ask_btn = QPushButton("Ask Local AI")
         ask_btn.clicked.connect(self.ask_ai)
+        self.ai_install_btn = QPushButton("Install AI Features")
+        self.ai_install_btn.clicked.connect(self.start_ai_download)
+        self.ai_install_btn.setVisible(False)
+        self.ai_progress = QProgressBar()
+        self.ai_progress.setVisible(False)
+        self.ai_progress.setRange(0, 100)
+        self.ai_progress.setTextVisible(True)
         al.addWidget(QLabel("Local AI Assistant"))
         al.addWidget(self.ai_output, 1)
         airow = QHBoxLayout()
         airow.addWidget(self.ai_input, 1)
         airow.addWidget(ask_btn)
         al.addLayout(airow)
+        al.addWidget(self.ai_install_btn)
+        al.addWidget(self.ai_progress)
         self.tabs.addTab(ai_tab, "AI Assistant")
 
         self.update_ai_banner()
+
+    def start_ai_download(self):
+        self.ai_install_btn.setEnabled(False)
+        self.ai_progress.setVisible(True)
+        self.ai_progress.setValue(0)
+        self.ai_output.setPlainText("Starting AI download...")
+
+        self.download_worker = DownloadAIWorker()
+        self.download_worker.progress.connect(self.on_download_progress)
+        self.download_worker.finished.connect(self.on_download_finished)
+        self.download_worker.start()
+
+    def on_download_progress(self, percent: int, status: str):
+        self.ai_progress.setValue(percent)
+        self.ai_output.setPlainText(f"Downloading...\n{status}\n{percent}%")
+
+    def on_download_finished(self, success: bool, message: str):
+        self.ai_progress.setVisible(False)
+        self.ai_install_btn.setEnabled(True)
+
+        if success:
+            self.ai_install_btn.setVisible(False)
+            self.ai_output.setPlainText(message + "\n\nAI is now ready! You can ask questions.")
+        else:
+            self.ai_output.setPlainText(message)
+
+        self.update_ai_banner()
+
+    def update_ai_banner(self):
+        ai_installed = ai_available()
+
+        if hasattr(self, 'ai_install_btn'):
+            self.ai_install_btn.setVisible(not ai_installed)
+
+        if hasattr(self, 'ai_output'):
+            if not ai_installed:
+                self.ai_output.setPlainText(
+                    "AI model not installed.\n\n"
+                    "Click the button below to install it."
+                )
+            else:
+                self.ai_output.setPlainText(
+                    "✅ Local AI Assistant is ready!\n\nAsk anything about disk cleanup."
+                )
 
     def populate_drives(self):
         if os.name == "nt":
@@ -158,7 +241,7 @@ class SmartSpaceWindow(QMainWindow):
         if not root or not os.path.exists(root):
             QMessageBox.warning(self, "Invalid target", "Please select a valid folder or drive.")
             return
-        self.status.setText("Scanning... this can take a while.")
+        self.status.setText("Scanning...")
         self.progress.setRange(0, 0)
         self.worker = ScanWorker(root)
         self.worker.finished_scan.connect(self.on_scan_done)
@@ -199,7 +282,7 @@ class SmartSpaceWindow(QMainWindow):
             f"Potential duplicate recovery: {human_size(duplicate_recoverable)}\n"
             f"Temporary files: {len(r.temp_files)} ({human_size(temp_size)})\n"
             f"Empty folders: {len(r.empty_folders)}\n\n"
-            f"Safety note: SmartSpace AI never deletes files automatically. Review before cleanup."
+            f"Safety note: SmartSpace AI never deletes files automatically."
         )
 
         self.fill_file_table(self.large_table, r.largest_files)
@@ -226,9 +309,9 @@ class SmartSpaceWindow(QMainWindow):
             f"Temporary files recoverable: {human_size(temp_size)}\n"
             f"Empty folders found: {len(r.empty_folders)}\n\n"
             f"Recommended safe actions:\n"
-            f"1. Review duplicate groups and keep one copy.\n"
-            f"2. Move temporary files to Recycle Bin.\n"
-            f"3. Organize Downloads/Desktop into categories.\n"
+            f"1. Review duplicate groups\n"
+            f"2. Move temporary files to Recycle Bin\n"
+            f"3. Organize your folders"
         )
         self.update_ai_banner()
 
@@ -239,12 +322,6 @@ class SmartSpaceWindow(QMainWindow):
             table.insertRow(row)
             table.setItem(row, 0, QTableWidgetItem(human_size(item.size)))
             table.setItem(row, 1, QTableWidgetItem(item.path))
-
-    def update_ai_banner(self):
-        if ai_available():
-            self.ai_output.setPlainText("AI model detected. Scan a drive/folder, then ask for cleanup advice.")
-        else:
-            self.ai_output.setPlainText("AI model not installed. The app still works in Lite mode. Reinstall with AI enabled or run download_model.py.")
 
     def ask_ai(self):
         question = self.ai_input.text().strip()
@@ -279,22 +356,15 @@ class SmartSpaceWindow(QMainWindow):
         if not os.path.isdir(folder):
             QMessageBox.warning(self, "Invalid folder", "Select a folder first.")
             return
-        reply = QMessageBox.question(self, "Organize folder", f"Move files in:\n{folder}\n\ninto _SmartSpace_Sorted categories?")
+        reply = QMessageBox.question(self, "Organize folder", f"Organize files in:\n{folder}?")
         if reply != QMessageBox.Yes:
             return
         moved = organize_folder(folder)
         QMessageBox.information(self, "Done", f"Moved {moved} files.")
 
-
     def _duplicate_items_to_trash(self, selected_only=False):
-        """Return duplicate copies that can be safely moved to Recycle Bin.
-
-        The first file in every duplicate group is kept. Only the extra copies
-        are returned. This never permanently deletes files.
-        """
         if not self.result:
             return []
-
         groups = self.result.duplicates
         if selected_only:
             selected_rows = sorted({idx.row() for idx in self.dup_table.selectedIndexes()})
@@ -307,8 +377,6 @@ class SmartSpaceWindow(QMainWindow):
             existing = [item for item in group if os.path.exists(item.path) and not is_protected_path(item.path)]
             if len(existing) <= 1:
                 continue
-            # Keep one copy, move the rest to Recycle Bin.
-            # We keep the first item displayed in the group.
             to_trash.extend(existing[1:])
         return to_trash
 
@@ -328,40 +396,24 @@ class SmartSpaceWindow(QMainWindow):
 
         items = self._duplicate_items_to_trash(selected_only=selected_only)
         if not items:
-            QMessageBox.information(self, "No duplicates", "No duplicate copies were found for this action.")
+            QMessageBox.information(self, "No duplicates", "No duplicate copies found.")
             return
 
         recoverable = sum(item.size for item in items)
-        scope = "selected duplicate groups" if selected_only else "all duplicate groups"
-        reply = QMessageBox.question(
-            self,
-            "Move duplicates to Recycle Bin",
-            f"This will keep one file from each group and move the extra duplicate copies to Recycle Bin.\n\n"
-            f"Scope: {scope}\n"
-            f"Files to move: {len(items)}\n"
-            f"Potential recovery: {human_size(recoverable)}\n\n"
-            f"Continue?"
-        )
+        scope = "selected" if selected_only else "all"
+        reply = QMessageBox.question(self, "Confirm", f"Move extra duplicates to Recycle Bin?\n{len(items)} files (~{human_size(recoverable)})")
         if reply != QMessageBox.Yes:
             return
 
         count = 0
-        failed = 0
         for item in items:
             try:
-                if os.path.exists(item.path) and not is_protected_path(item.path):
+                if os.path.exists(item.path):
                     send2trash(item.path)
                     count += 1
             except Exception:
-                failed += 1
-
-        QMessageBox.information(
-            self,
-            "Done",
-            f"Moved {count} duplicate files to Recycle Bin."
-            + (f"\nFailed: {failed}" if failed else "")
-            + "\n\nRun a new scan to refresh the results."
-        )
+                pass
+        QMessageBox.information(self, "Done", f"Moved {count} files to Recycle Bin.")
 
     def trash_temp_files(self):
         if not self.result:
@@ -370,21 +422,26 @@ class SmartSpaceWindow(QMainWindow):
         if send2trash is None:
             QMessageBox.warning(self, "Missing dependency", "send2trash is not available.")
             return
-        reply = QMessageBox.question(self, "Safe delete", "Move detected temporary files to Recycle Bin?")
+        reply = QMessageBox.question(self, "Confirm", "Move temporary files to Recycle Bin?")
         if reply != QMessageBox.Yes:
             return
         count = 0
         for item in self.result.temp_files:
             try:
-                if os.path.exists(item.path) and not is_protected_path(item.path):
+                if os.path.exists(item.path):
                     send2trash(item.path)
                     count += 1
             except Exception:
                 pass
-        QMessageBox.information(self, "Done", f"Moved {count} files to Recycle Bin.")
+        QMessageBox.information(self, "Done", f"Moved {count} temporary files.")
+
 
 def main():
     app = QApplication([])
     w = SmartSpaceWindow()
     w.show()
     app.exec()
+
+
+if __name__ == "__main__":
+    main()
